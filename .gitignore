@@ -39,3 +39,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# private deployment & project config (never commit live URLs or personal project/email config)
+.firebaserc
+firebase-applet-config.json
+firestore.rules

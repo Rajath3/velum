@@ -5,11 +5,13 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
+    "start": "NODE_ENV=production node server.js",
     "lint": "eslint"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",
+    "firebase": "^13.5.1",
+    "firebase-admin": "^14.7.0",
     "isomorphic-dompurify": "^4.10.0",
     "linkedom": "^0.18.15",
     "lucide-react": "^1.95.0",

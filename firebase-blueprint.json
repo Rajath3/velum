@@ -1,0 +1,200 @@
+{
+  "entities": {
+    "ReadingItem": {
+      "title": "Reading Item",
+      "description": "A saved web article, X post, Markdown note, or paywalled summary in the owner's private reading library.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner",
+          "maxLength": 128
+        },
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the reading item",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "description": "Content type: article, xpost, markdown, or paywalled",
+          "maxLength": 20
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of the reading item",
+          "maxLength": 500
+        },
+        "sourceUrl": {
+          "type": "string",
+          "description": "Original URL if extracted from the web or X",
+          "maxLength": 2048
+        },
+        "domain": {
+          "type": "string",
+          "description": "Source domain name",
+          "maxLength": 255
+        },
+        "author": {
+          "type": "string",
+          "description": "Author name or handle",
+          "maxLength": 255
+        },
+        "siteName": {
+          "type": "string",
+          "description": "Publication or platform name",
+          "maxLength": 255
+        },
+        "publishedAt": {
+          "type": "string",
+          "description": "Formatted publish date",
+          "maxLength": 64
+        },
+        "coverImage": {
+          "type": "string",
+          "description": "Optional cover image URL",
+          "maxLength": 2048
+        },
+        "excerpt": {
+          "type": "string",
+          "description": "Short summary or excerpt",
+          "maxLength": 2000
+        },
+        "html": {
+          "type": "string",
+          "description": "Sanitized editorial HTML content",
+          "maxLength": 500000
+        },
+        "rawMarkdown": {
+          "type": "string",
+          "description": "Raw Markdown source for pasted notes",
+          "maxLength": 500000
+        },
+        "xpost": {
+          "type": "object",
+          "description": "Structured Pure Editorial X post data"
+        },
+        "paywallReason": {
+          "type": "string",
+          "description": "Explanation when a link is paywalled or restricted",
+          "maxLength": 500
+        },
+        "wordCount": {
+          "type": "number",
+          "description": "Word count of the reading item"
+        },
+        "readTimeMinutes": {
+          "type": "number",
+          "description": "Estimated reading time in minutes"
+        },
+        "scrollProgress": {
+          "type": "number",
+          "description": "Reading progress ratio from 0 to 1"
+        },
+        "scrollY": {
+          "type": "number",
+          "description": "Saved vertical scroll offset in pixels"
+        },
+        "highlights": {
+          "type": "array",
+          "description": "User sentence highlights and margin notes"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Creation epoch timestamp in milliseconds"
+        },
+        "lastOpenedAt": {
+          "type": "number",
+          "description": "Last opened epoch timestamp in milliseconds"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "kind",
+        "title",
+        "wordCount",
+        "readTimeMinutes",
+        "scrollProgress",
+        "scrollY",
+        "highlights",
+        "createdAt",
+        "lastOpenedAt"
+      ]
+    },
+    "ReaderPreference": {
+      "title": "Reader Preference",
+      "description": "Synced eye-comfort reading settings for the authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner",
+          "maxLength": 128
+        },
+        "theme": {
+          "type": "string",
+          "description": "Active theme identifier",
+          "maxLength": 32
+        },
+        "themeMode": {
+          "type": "string",
+          "description": "auto or manual",
+          "maxLength": 16
+        },
+        "font": {
+          "type": "string",
+          "description": "Selected reading font identifier",
+          "maxLength": 32
+        },
+        "fontSize": {
+          "type": "number",
+          "description": "Font size in px (15-24)"
+        },
+        "lineHeight": {
+          "type": "number",
+          "description": "Line height multiplier (1.55-2.0)"
+        },
+        "measure": {
+          "type": "number",
+          "description": "Reading column width in ch (56-74)"
+        },
+        "warmth": {
+          "type": "number",
+          "description": "Warmth tint percentage (0-100)"
+        },
+        "focusMode": {
+          "type": "boolean",
+          "description": "Whether Focus Mode spotlight is active"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Last updated epoch timestamp in milliseconds"
+        }
+      },
+      "required": [
+        "ownerId",
+        "theme",
+        "themeMode",
+        "font",
+        "fontSize",
+        "lineHeight",
+        "measure",
+        "warmth",
+        "focusMode",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/reads/{readId}": {
+      "schema": "ReadingItem",
+      "description": "Private saved reading items synced across the owner's devices"
+    },
+    "/preferences/{userId}": {
+      "schema": "ReaderPreference",
+      "description": "Synced eye-comfort typography and theme settings keyed by owner UID"
+    }
+  }
+}

@@ -1589,6 +1589,25 @@ html[data-theme="dusk"] .x-avatar-fallback {
   color: var(--ink);
 }
 
+/* Private Sanctuary Sign-In Gate */
+.private-gate-card {
+  width: 100%;
+  max-width: 480px;
+  margin: 0 auto;
+  text-align: center;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: clamp(28px, 5vw, 44px);
+  box-shadow: var(--shadow-subtle);
+}
+
+.google-signin-btn {
+  width: 100%;
+  padding: 13px 20px;
+  font-size: 15px;
+}
+
 /* Responsive Adjustments */
 @media (max-width: 640px) {
   .zen-topbar {

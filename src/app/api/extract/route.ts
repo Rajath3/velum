@@ -1,4 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  AuthVerificationError,
+  verifyAuthorizedCaller,
+} from "@/lib/firebase-admin";
 import { validateSafePublicUrl } from "@/lib/extract/ssrf";
 import { parseXStatusUrl, extractXPost } from "@/lib/extract/xpost";
 import { extractWebArticle } from "@/lib/extract/article";
@@ -7,6 +11,21 @@ import type { ExtractResponse } from "@/types/reader";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
+  try {
+    await verifyAuthorizedCaller(request.headers.get("authorization"));
+  } catch (err) {
+    if (err instanceof AuthVerificationError) {
+      return NextResponse.json<ExtractResponse>(
+        { ok: false, error: err.message },
+        { status: err.status }
+      );
+    }
+    return NextResponse.json<ExtractResponse>(
+      { ok: false, error: "Authentication check failed." },
+      { status: 401 }
+    );
+  }
+
   let body: { url?: unknown };
   try {
     body = (await request.json()) as { url?: unknown };
@@ -29,7 +48,9 @@ export async function POST(request: NextRequest) {
     validatedUrl = await validateSafePublicUrl(body.url);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Invalid URL.";
-    const isBlocked = message.toLowerCase().includes("private") || message.toLowerCase().includes("local");
+    const isBlocked =
+      message.toLowerCase().includes("private") ||
+      message.toLowerCase().includes("local");
     return NextResponse.json<ExtractResponse>(
       {
         ok: false,

@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { onAuthStateChanged, type User } from "firebase/auth";
 import { ZenHome } from "./ZenHome";
 import { ReaderView } from "./ReaderView";
+import { PrivateGate } from "./PrivateGate";
 import {
   createSampleArticle,
   createSampleXPost,
@@ -12,17 +14,42 @@ import {
   persistSettings,
   saveReadingItem,
 } from "@/lib/storage";
+import {
+  deleteReadFromFirestore,
+  initClientFirebase,
+  loadPreferencesFromFirestore,
+  savePreferencesToFirestore,
+  signInWithGooglePopup,
+  signOutUser,
+  subscribeToOwnerReads,
+  upsertReadToFirestore,
+} from "@/lib/firebase";
 import { createReadingItemFromMarkdown } from "@/lib/markdown";
 import { DEFAULT_SETTINGS, FONTS, getThemeMeta } from "@/lib/themes";
+import type { PublicFirebaseConfig } from "@/lib/firebase-config";
 import type {
   ExtractResponse,
   ReaderSettings,
   ReadingItem,
 } from "@/types/reader";
 
-export function VelumApp() {
+interface VelumAppProps {
+  firebaseConfig: PublicFirebaseConfig | null;
+  ownerEmail: string | null;
+}
+
+export function VelumApp({ firebaseConfig, ownerEmail }: VelumAppProps) {
+  const fb = useMemo(() => initClientFirebase(firebaseConfig), [firebaseConfig]);
+  const isCloudMode = fb !== null;
+
   const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_SETTINGS);
   const [settingsHydrated, setSettingsHydrated] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(!isCloudMode);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [showOpenInBrowser, setShowOpenInBrowser] = useState(false);
+
   const [items, setItems] = useState<ReadingItem[]>([]);
   const [activeItem, setActiveItem] = useState<ReadingItem | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -34,17 +61,21 @@ export function VelumApp() {
     url?: string;
   }>({});
 
-  // Hydrate settings & local IndexedDB library
+  const prefSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Hydrate initial device/local visual settings + local IndexedDB only when running without Firebase
   useEffect(() => {
     let active = true;
-    getAllReadingItems().then((saved) => {
+    Promise.resolve().then(async () => {
       if (!active) return;
       setSettings(loadSettings());
       setSettingsHydrated(true);
-      setItems(saved);
+      if (!isCloudMode) {
+        const saved = await getAllReadingItems();
+        if (active) setItems(saved);
+      }
     });
 
-    // Listen to OS light/dark changes when themeMode is auto
     const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
     if (!mq) {
       return () => {
@@ -62,9 +93,80 @@ export function VelumApp() {
       active = false;
       mq.removeEventListener("change", onSchemeChange);
     };
-  }, []);
+  }, [isCloudMode]);
 
-  // Apply theme & typography CSS variables to <html>
+  // Firebase Auth listener + scoped Firestore subscriptions (ONLY after verified owner signs in)
+  useEffect(() => {
+    if (!fb) return;
+
+    let unsubReads: (() => void) | null = null;
+    const unsubAuth = onAuthStateChanged(fb.auth, async (nextUser) => {
+      unsubReads?.();
+      unsubReads = null;
+
+      if (!nextUser) {
+        setUser(null);
+        setItems([]);
+        setActiveItem(null);
+        setAuthReady(true);
+        return;
+      }
+
+      if (
+        ownerEmail &&
+        nextUser.email?.toLowerCase() !== ownerEmail.toLowerCase()
+      ) {
+        setAuthError(
+          "This private reading sanctuary is locked to its owner's Google account."
+        );
+        await signOutUser(fb.auth);
+        setUser(null);
+        setItems([]);
+        setActiveItem(null);
+        setAuthReady(true);
+        return;
+      }
+
+      setAuthError(null);
+      setShowOpenInBrowser(false);
+      setUser(nextUser);
+      setAuthReady(true);
+
+      // Load synced preferences once
+      try {
+        const remotePrefs = await loadPreferencesFromFirestore(fb.db, nextUser.uid);
+        if (remotePrefs) {
+          setSettings((prev) => ({
+            ...prev,
+            ...remotePrefs,
+          }));
+        }
+      } catch {
+        // Structured error already logged by handleFirestoreError
+      }
+
+      // Attach scoped realtime listener for the owner's reads
+      unsubReads = subscribeToOwnerReads(
+        fb.db,
+        nextUser.uid,
+        (syncedItems) => {
+          setItems(syncedItems);
+        },
+        () => {
+          setErrorMessage(
+            "Unable to sync your reading library right now. Please reload."
+          );
+        }
+      );
+    });
+
+    return () => {
+      unsubReads?.();
+      unsubAuth();
+    };
+  }, [fb, ownerEmail]);
+
+  // Apply theme & typography CSS variables to <html> and sync preferences
   useEffect(() => {
     if (!settingsHydrated) return;
     const root = document.documentElement;
@@ -77,7 +179,14 @@ export function VelumApp() {
     root.style.setProperty("--reader-measure", `${settings.measure}ch`);
 
     persistSettings(settings);
-  }, [settings, settingsHydrated]);
+
+    if (fb && user) {
+      if (prefSaveTimerRef.current) clearTimeout(prefSaveTimerRef.current);
+      prefSaveTimerRef.current = setTimeout(() => {
+        savePreferencesToFirestore(fb.db, user.uid, settings).catch(() => {});
+      }, 450);
+    }
+  }, [settings, settingsHydrated, fb, user]);
 
   const handleSettingsChange = useCallback((patch: Partial<ReaderSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
@@ -94,14 +203,66 @@ export function VelumApp() {
     });
   }, []);
 
-  const upsertAndOpenItem = useCallback(async (item: ReadingItem) => {
-    await saveReadingItem(item);
-    setItems((prev) => {
-      const rest = prev.filter((i) => i.id !== item.id);
-      return [item, ...rest];
-    });
-    setActiveItem(item);
-  }, []);
+  const handleSignIn = useCallback(async () => {
+    if (!fb) return;
+    setIsSigningIn(true);
+    setAuthError(null);
+    try {
+      await signInWithGooglePopup(fb.auth);
+    } catch (err: unknown) {
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code?: unknown }).code)
+          : "";
+      if (
+        code === "auth/popup-blocked" ||
+        code === "auth/popup-closed-by-user" ||
+        code === "auth/cancelled-popup-request" ||
+        code === "auth/unauthorized-domain"
+      ) {
+        setShowOpenInBrowser(true);
+        setAuthError(
+          code === "auth/unauthorized-domain"
+            ? "Sign-in domain is finishing propagation. Wait a moment and reload, or open in a full browser tab."
+            : "Sign-in popup was blocked or closed. Try again or open Velum in a standalone browser tab."
+        );
+      } else {
+        setAuthError("Could not complete Google Sign-In. Please try again.");
+      }
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, [fb]);
+
+  const handleSignOut = useCallback(async () => {
+    if (!fb) return;
+    await signOutUser(fb.auth);
+    setActiveItem(null);
+  }, [fb]);
+
+  const persistItem = useCallback(
+    async (item: ReadingItem) => {
+      if (fb && user) {
+        await upsertReadToFirestore(fb.db, user.uid, item);
+      } else if (!isCloudMode) {
+        await saveReadingItem(item);
+      }
+    },
+    [fb, user, isCloudMode]
+  );
+
+  const upsertAndOpenItem = useCallback(
+    async (item: ReadingItem) => {
+      setItems((prev) => [item, ...prev.filter((i) => i.id !== item.id)]);
+      setActiveItem(item);
+      try {
+        await persistItem(item);
+      } catch {
+        setErrorMessage("Could not save this read to your synced library.");
+      }
+    },
+    [persistItem]
+  );
 
   const handleExtractUrl = useCallback(
     async (rawUrl: string) => {
@@ -109,9 +270,17 @@ export function VelumApp() {
       setErrorMessage(null);
 
       try {
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        if (user) {
+          const idToken = await user.getIdToken();
+          headers.Authorization = `Bearer ${idToken}`;
+        }
+
         const res = await fetch("/api/extract", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: JSON.stringify({ url: rawUrl }),
         });
 
@@ -121,7 +290,6 @@ export function VelumApp() {
           return;
         }
 
-        // Reuse existing item ID & highlights if same sourceUrl is already saved
         const existing = items.find(
           (i) => i.sourceUrl && i.sourceUrl === data.item.sourceUrl
         );
@@ -147,7 +315,7 @@ export function VelumApp() {
         setIsLoading(false);
       }
     },
-    [items, upsertAndOpenItem]
+    [items, user, upsertAndOpenItem]
   );
 
   const handleSubmitMarkdown = useCallback(
@@ -158,25 +326,38 @@ export function VelumApp() {
     [upsertAndOpenItem]
   );
 
-  const handleOpenItem = useCallback(async (item: ReadingItem) => {
-    const touched = { ...item, lastOpenedAt: Date.now() };
-    await saveReadingItem(touched);
-    setItems((prev) => [touched, ...prev.filter((i) => i.id !== touched.id)]);
-    setActiveItem(touched);
-  }, []);
+  const handleOpenItem = useCallback(
+    async (item: ReadingItem) => {
+      const touched = { ...item, lastOpenedAt: Date.now() };
+      setItems((prev) => [touched, ...prev.filter((i) => i.id !== touched.id)]);
+      setActiveItem(touched);
+      persistItem(touched).catch(() => {});
+    },
+    [persistItem]
+  );
 
-  const handleUpdateItem = useCallback((updated: ReadingItem) => {
-    setActiveItem(updated);
-    setItems((prev) =>
-      prev.map((i) => (i.id === updated.id ? updated : i))
-    );
-    saveReadingItem(updated);
-  }, []);
+  const handleUpdateItem = useCallback(
+    (updated: ReadingItem) => {
+      setActiveItem(updated);
+      setItems((prev) =>
+        prev.map((i) => (i.id === updated.id ? updated : i))
+      );
+      persistItem(updated).catch(() => {});
+    },
+    [persistItem]
+  );
 
-  const handleDeleteItem = useCallback(async (id: string) => {
-    await deleteReadingItem(id);
-    setItems((prev) => prev.filter((i) => i.id !== id));
-  }, []);
+  const handleDeleteItem = useCallback(
+    async (id: string) => {
+      setItems((prev) => prev.filter((i) => i.id !== id));
+      if (fb && user) {
+        await deleteReadFromFirestore(fb.db, id).catch(() => {});
+      } else if (!isCloudMode) {
+        await deleteReadingItem(id);
+      }
+    },
+    [fb, user, isCloudMode]
+  );
 
   const handleBackToHome = useCallback(() => {
     setActiveItem(null);
@@ -199,12 +380,16 @@ export function VelumApp() {
 
   const handleTrySampleArticle = useCallback(() => {
     const existing = items.find((i) => i.id === "sample-article-quiet-attention");
-    upsertAndOpenItem(existing ? { ...existing, lastOpenedAt: Date.now() } : createSampleArticle());
+    upsertAndOpenItem(
+      existing ? { ...existing, lastOpenedAt: Date.now() } : createSampleArticle()
+    );
   }, [items, upsertAndOpenItem]);
 
   const handleTrySampleXPost = useCallback(() => {
     const existing = items.find((i) => i.id === "sample-xpost-calm-reading");
-    upsertAndOpenItem(existing ? { ...existing, lastOpenedAt: Date.now() } : createSampleXPost());
+    upsertAndOpenItem(
+      existing ? { ...existing, lastOpenedAt: Date.now() } : createSampleXPost()
+    );
   }, [items, upsertAndOpenItem]);
 
   const themeMeta = getThemeMeta(settings.theme);
@@ -217,7 +402,6 @@ export function VelumApp() {
 
   return (
     <>
-      {/* Full-viewport Warmth / Blue-Light Filter */}
       {warmthOpacity > 0 && (
         <div
           className="velum-warmth-overlay"
@@ -226,7 +410,25 @@ export function VelumApp() {
         />
       )}
 
-      {activeItem ? (
+      {isCloudMode && !authReady ? (
+        <div
+          className="zen-shell"
+          style={{ alignItems: "center", justifyContent: "center" }}
+        >
+          <span className="brand-wordmark" style={{ opacity: 0.65 }}>
+            Velum
+          </span>
+        </div>
+      ) : isCloudMode && !user ? (
+        <PrivateGate
+          settings={settings}
+          onSettingsChange={handleSettingsChange}
+          onSignIn={handleSignIn}
+          isSigningIn={isSigningIn}
+          authError={authError}
+          showOpenInBrowser={showOpenInBrowser}
+        />
+      ) : activeItem ? (
         <ReaderView
           item={activeItem}
           settings={settings}
@@ -241,6 +443,8 @@ export function VelumApp() {
           key={homeKey}
           items={items}
           settings={settings}
+          userEmail={user?.email}
+          onSignOut={isCloudMode ? handleSignOut : undefined}
           initialTab={homeTab}
           prefillTitle={pastePrefill.title}
           prefillUrl={pastePrefill.url}

@@ -9,6 +9,7 @@ import {
   Trash2,
   Highlighter,
   SlidersHorizontal,
+  LogOut,
 } from "lucide-react";
 import { THEMES } from "@/lib/themes";
 import { ComfortPopover } from "./ComfortPopover";
@@ -17,6 +18,8 @@ import type { ReaderSettings, ReadingItem, ThemeId } from "@/types/reader";
 interface ZenHomeProps {
   items: ReadingItem[];
   settings: ReaderSettings;
+  userEmail?: string | null;
+  onSignOut?: () => void;
   initialTab?: "link" | "paste";
   prefillTitle?: string;
   prefillUrl?: string;
@@ -36,6 +39,8 @@ interface ZenHomeProps {
 export function ZenHome({
   items,
   settings,
+  userEmail,
+  onSignOut,
   initialTab = "link",
   prefillTitle = "",
   prefillUrl = "",
@@ -125,6 +130,19 @@ export function ZenHome({
           >
             <SlidersHorizontal size={15} />
           </button>
+
+          {onSignOut && (
+            <button
+              id="btn-sign-out"
+              type="button"
+              className="icon-btn"
+              onClick={onSignOut}
+              title={userEmail ? `Sign out (${userEmail})` : "Sign out"}
+              aria-label="Sign out"
+            >
+              <LogOut size={15} />
+            </button>
+          )}
         </div>
       </header>
 
@@ -143,7 +161,9 @@ export function ZenHome({
           <h1 className="zen-title">Read without the noise.</h1>
           <p className="zen-subtitle">
             Drop any web article or X post for a calm, glare-free reading page.
-            Everything stays privately in your browser.
+            {userEmail
+              ? " Your library and highlights stay synced privately across your devices."
+              : " Everything stays privately in your browser."}
           </p>
         </section>
 
@@ -241,7 +261,9 @@ export function ZenHome({
               />
               <div className="paste-footer">
                 <span style={{ fontSize: 12.5, color: "var(--muted)" }}>
-                  Formatted locally — never leaves your device.
+                  {userEmail
+                    ? "Saved privately to your personal library."
+                    : "Formatted locally — never leaves your device."}
                 </span>
                 <button
                   id="btn-read-paste"
@@ -366,7 +388,7 @@ export function ZenHome({
                       className="delete-item-btn"
                       onClick={() => onDeleteItem(item.id)}
                       aria-label={`Remove ${item.title}`}
-                      title="Remove from local library"
+                      title="Remove from library"
                     >
                       <Trash2 size={15} />
                     </button>
