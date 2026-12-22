@@ -211,18 +211,20 @@ export function VelumApp() {
   const warmthOpacity =
     settings.warmth > 0
       ? Number(
-          ((settings.warmth / 100) * (themeMeta.isDark ? 0.11 : 0.17)).toFixed(3)
+          ((settings.warmth / 100) * (themeMeta.isDark ? 0.08 : 0.14)).toFixed(3)
         )
       : 0;
 
   return (
     <>
       {/* Full-viewport Warmth / Blue-Light Filter */}
-      <div
-        className="velum-warmth-overlay"
-        style={{ opacity: warmthOpacity }}
-        aria-hidden="true"
-      />
+      {warmthOpacity > 0 && (
+        <div
+          className="velum-warmth-overlay"
+          style={{ opacity: warmthOpacity }}
+          aria-hidden="true"
+        />
+      )}
 
       {activeItem ? (
         <ReaderView

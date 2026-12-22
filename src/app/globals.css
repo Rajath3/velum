@@ -217,15 +217,13 @@ a {
   inset: 0;
   pointer-events: none;
   z-index: 90;
-  background: #ff9c3b;
-  mix-blend-mode: multiply;
+  background: #ff9c38;
   transition: opacity 180ms ease;
 }
 
 html[data-theme="dusk"] .velum-warmth-overlay,
 html[data-theme="nocturnal"] .velum-warmth-overlay {
-  background: #ffb259;
-  mix-blend-mode: screen;
+  background: #ffb35c;
 }
 
 /* ==========================================================================
@@ -800,6 +798,8 @@ html[data-theme="dusk"] .primary-btn {
   right: 20px;
   z-index: 70;
   width: min(350px, calc(100vw - 28px));
+  max-height: calc(100dvh - 80px);
+  overflow-y: auto;
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
