@@ -1,0 +1,31 @@
+{
+  "name": "velum",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint"
+  },
+  "dependencies": {
+    "@mozilla/readability": "^0.6.0",
+    "isomorphic-dompurify": "^4.10.0",
+    "linkedom": "^0.18.15",
+    "lucide-react": "^1.95.0",
+    "marked": "^18.4.4",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "turndown": "^7.2.5"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/turndown": "^5.0.6",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.3",
+    "typescript": "^5"
+  }
+}
