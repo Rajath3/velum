@@ -6,6 +6,14 @@ Drop any link or paste text to read in a glare-free, distraction-free editorial 
 
 ---
 
+## Demo
+
+![Velum Demo Walkthrough](docs/velum-demo.gif)
+
+*[Watch / download the full 1280×720 HD walkthrough (MP4)](docs/velum-demo.mp4)*
+
+---
+
 ## Features
 
 - **6 Calibrated Eye-Comfort Themes:** Warm Editorial Paper, Soft E-Ink Zen, Quiet Swiss Modernist, Sage Tint, Warm Dusk, and Nocturnal Studio — auto-matching your device light/dark preference on first visit.
