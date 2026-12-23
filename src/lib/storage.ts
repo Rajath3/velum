@@ -143,10 +143,12 @@ export function persistSettings(settings: ReaderSettings): void {
   }
 }
 
-export function createSampleArticle(): ReadingItem {
+export function createSampleArticle(uidPrefix?: string): ReadingItem {
   const now = Date.now();
   return {
-    id: "sample-article-quiet-attention",
+    id: uidPrefix
+      ? `${uidPrefix}_sample-article-quiet-attention`
+      : "sample-article-quiet-attention",
     kind: "article",
     domain: "stillness.press",
     siteName: "Stillness Press",
@@ -181,10 +183,12 @@ export function createSampleArticle(): ReadingItem {
   };
 }
 
-export function createSampleXPost(): ReadingItem {
+export function createSampleXPost(uidPrefix?: string): ReadingItem {
   const now = Date.now();
   return {
-    id: "sample-xpost-calm-reading",
+    id: uidPrefix
+      ? `${uidPrefix}_sample-xpost-calm-reading`
+      : "sample-xpost-calm-reading",
     kind: "xpost",
     sourceUrl: "https://x.com/mayakulkarni/status/1869420011223344556",
     domain: "x.com",

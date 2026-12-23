@@ -2,12 +2,12 @@
   "entities": {
     "ReadingItem": {
       "title": "Reading Item",
-      "description": "A saved web article, X post, Markdown note, or paywalled summary in the owner's private reading library.",
+      "description": "A saved web article, X post, Markdown note, or paywalled summary in an authorized member's isolated reading library.",
       "type": "object",
       "properties": {
         "ownerId": {
           "type": "string",
-          "description": "Firebase Auth UID of the owner",
+          "description": "Firebase Auth UID of the item owner",
           "maxLength": 128
         },
         "id": {
@@ -125,7 +125,7 @@
     },
     "ReaderPreference": {
       "title": "Reader Preference",
-      "description": "Synced eye-comfort reading settings for the authenticated user.",
+      "description": "Synced eye-comfort reading settings for an authorized user.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -185,16 +185,47 @@
         "focusMode",
         "updatedAt"
       ]
+    },
+    "AllowedUser": {
+      "title": "Allowed User",
+      "description": "An email address invited by the Velum admin to access the private instance with their own isolated reading library.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Lowercased Google email address matching the document ID",
+          "maxLength": 320
+        },
+        "label": {
+          "type": "string",
+          "description": "Optional friendly name or note for the invited person",
+          "maxLength": 80
+        },
+        "invitedBy": {
+          "type": "string",
+          "description": "Firebase Auth UID of the admin who created the invite",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Invite timestamp in epoch milliseconds"
+        }
+      },
+      "required": ["email", "invitedBy", "createdAt"]
     }
   },
   "firestore": {
     "/reads/{readId}": {
       "schema": "ReadingItem",
-      "description": "Private saved reading items synced across the owner's devices"
+      "description": "Private saved reading items isolated per authorized user"
     },
     "/preferences/{userId}": {
       "schema": "ReaderPreference",
-      "description": "Synced eye-comfort typography and theme settings keyed by owner UID"
+      "description": "Synced eye-comfort typography and theme settings keyed by user UID"
+    },
+    "/allowed_users/{emailKey}": {
+      "schema": "AllowedUser",
+      "description": "Admin-managed invite allowlist keyed by lowercased Google email address"
     }
   }
 }

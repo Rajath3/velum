@@ -1,5 +1,6 @@
 import { getApps, initializeApp, type App } from "firebase-admin/app";
 import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
+import { getFirestore } from "firebase-admin/firestore";
 import { loadServerFirebaseConfig } from "./firebase-config";
 
 let cachedAdminApp: App | null = null;
@@ -53,7 +54,10 @@ export async function verifyAuthorizedCaller(
 
   const adminApp = getAdminApp();
   if (!adminApp) {
-    throw new AuthVerificationError("Authentication service is not configured.", 500);
+    throw new AuthVerificationError(
+      "Authentication service is not configured.",
+      500
+    );
   }
 
   let decoded: DecodedIdToken;
@@ -67,11 +71,36 @@ export async function verifyAuthorizedCaller(
   }
 
   if (ownerEmail) {
-    const callerEmail = decoded.email?.toLowerCase();
-    if (!callerEmail || !decoded.email_verified || callerEmail !== ownerEmail) {
+    const callerEmail = decoded.email?.trim().toLowerCase();
+    if (!callerEmail || !decoded.email_verified) {
       throw new AuthVerificationError(
-        "This private reading sanctuary is restricted to its owner.",
+        "A verified Google account is required.",
         403
+      );
+    }
+
+    if (callerEmail === ownerEmail) {
+      return decoded;
+    }
+
+    // Check admin-managed /allowed_users/{emailKey} allowlist in Firestore
+    try {
+      const db = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
+      const inviteDoc = await db
+        .collection("allowed_users")
+        .doc(callerEmail)
+        .get();
+      if (!inviteDoc.exists) {
+        throw new AuthVerificationError(
+          "Your account does not currently have access to this private reading sanctuary.",
+          403
+        );
+      }
+    } catch (err) {
+      if (err instanceof AuthVerificationError) throw err;
+      throw new AuthVerificationError(
+        "Unable to verify your access right now. Please try again.",
+        503
       );
     }
   }

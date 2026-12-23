@@ -10,15 +10,22 @@ import {
   Highlighter,
   SlidersHorizontal,
   LogOut,
+  Users,
 } from "lucide-react";
 import { THEMES } from "@/lib/themes";
 import { ComfortPopover } from "./ComfortPopover";
+import { AccessDrawer } from "./AccessDrawer";
+import type { AllowedUserRecord } from "@/lib/firebase";
 import type { ReaderSettings, ReadingItem, ThemeId } from "@/types/reader";
 
 interface ZenHomeProps {
   items: ReadingItem[];
   settings: ReaderSettings;
   userEmail?: string | null;
+  isAdmin?: boolean;
+  allowedUsers?: AllowedUserRecord[];
+  onInviteUser?: (email: string, label?: string) => Promise<void>;
+  onRevokeUser?: (email: string) => Promise<void>;
   onSignOut?: () => void;
   initialTab?: "link" | "paste";
   prefillTitle?: string;
@@ -40,6 +47,10 @@ export function ZenHome({
   items,
   settings,
   userEmail,
+  isAdmin = false,
+  allowedUsers = [],
+  onInviteUser,
+  onRevokeUser,
   onSignOut,
   initialTab = "link",
   prefillTitle = "",
@@ -62,6 +73,7 @@ export function ZenHome({
   const [pasteText, setPasteText] = useState("");
   const [search, setSearch] = useState("");
   const [comfortOpen, setComfortOpen] = useState(false);
+  const [accessOpen, setAccessOpen] = useState(false);
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -125,11 +137,33 @@ export function ZenHome({
             type="button"
             className="icon-btn"
             aria-pressed={comfortOpen}
-            onClick={() => setComfortOpen((prev) => !prev)}
+            onClick={() => {
+              setAccessOpen(false);
+              setComfortOpen((prev) => !prev);
+            }}
             title="Typography & eye comfort"
           >
             <SlidersHorizontal size={15} />
           </button>
+
+          {isAdmin && onInviteUser && onRevokeUser && (
+            <button
+              id="btn-manage-access"
+              type="button"
+              className="icon-btn"
+              aria-pressed={accessOpen}
+              onClick={() => {
+                setComfortOpen(false);
+                setAccessOpen((prev) => !prev);
+              }}
+              title="Manage invited people"
+            >
+              <Users size={15} />
+              {allowedUsers.length > 0 && (
+                <span style={{ fontSize: 12 }}>{allowedUsers.length}</span>
+              )}
+            </button>
+          )}
 
           {onSignOut && (
             <button
@@ -152,6 +186,16 @@ export function ZenHome({
           onChange={onSettingsChange}
           onReset={onResetSettings}
           onClose={() => setComfortOpen(false)}
+        />
+      )}
+
+      {accessOpen && isAdmin && userEmail && onInviteUser && onRevokeUser && (
+        <AccessDrawer
+          ownerEmail={userEmail}
+          allowedUsers={allowedUsers}
+          onInvite={onInviteUser}
+          onRevoke={onRevokeUser}
+          onClose={() => setAccessOpen(false)}
         />
       )}
 

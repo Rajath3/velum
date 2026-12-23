@@ -13,7 +13,8 @@ function countWords(text: string): number {
 export function createReadingItemFromMarkdown(
   rawInput: string,
   optionalTitle?: string,
-  optionalSourceUrl?: string
+  optionalSourceUrl?: string,
+  uidPrefix?: string
 ): ReadingItem {
   const trimmed = rawInput.trim();
   const lines = trimmed.split(/\r?\n/);
@@ -101,8 +102,9 @@ export function createReadingItemFromMarkdown(
     }
   }
 
+  const baseId = `md-${now}-${Math.random().toString(36).slice(2, 8)}`;
   return {
-    id: `md-${now}-${Math.random().toString(36).slice(2, 8)}`,
+    id: uidPrefix ? `${uidPrefix}_${baseId}` : baseId,
     kind: "markdown",
     sourceUrl: optionalSourceUrl,
     domain: domain || "Pasted text",

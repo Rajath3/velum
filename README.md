@@ -35,7 +35,7 @@ flowchart TD
 
     Auth["Firebase Authentication (Google Sign-In)"]
     FS[("Cloud Firestore Enterprise (Named DB)")]
-    Rules["Firestore Security Rules (Verified Owner + UID Isolation)"]
+    Rules["Firestore Security Rules (Admin + Allowlist + UID Isolation)"]
   end
 
   ExtWeb["External Web Articles"]
@@ -46,13 +46,14 @@ flowchart TD
   User -- "2. Load UI & Reader" --> UI
   User -- "3. Drop Link + Bearer ID Token" --> API
   API --> Admin
-  Admin -- "Verify signature & owner email" --> Auth
+  Admin -- "Verify signature & allowlist" --> Auth
+  Admin -- "Check /allowed_users" --> FS
   Admin --> SSRF
   SSRF -- "Article URL" --> Article
   SSRF -- "X Status URL" --> XExt
   Article --> ExtWeb
   XExt --> ExtX
-  User -- "4. Real-time sync (/reads & /preferences)" --> Rules
+  User -- "4. Real-time sync (/reads, /preferences, /allowed_users)" --> Rules
   Rules --> FS
 ```
 
@@ -64,11 +65,11 @@ flowchart TD
 - **Why:** Browsers block cross-origin requests (CORS) to external websites, so extracting articles and X posts requires a server-side endpoint (`/api/extract`). Hosting both the React frontend and `/api/extract` inside one Next.js service on **Google Cloud Run** keeps deployment simple, eliminates extra proxy hops, and scales down to zero when idle — fitting comfortably within Google Cloud’s no-cost **Starter Tier**.
 - **Runtime:** Runs on a lightweight `server.js` entrypoint listening on `$PORT` (`0.0.0.0` on Cloud Run, `127.0.0.1` locally) with `nodejs24` and zero custom container maintenance required.
 
-### 2. Three-Layer Private Access Control
-- **Why:** A client-side login screen alone is never enough — someone could still call `/api/extract` or query Firestore directly. Velum enforces privacy at every boundary:
-  1. **UI Gate (`PrivateGate`):** Prompts for Google Sign-In via `signInWithPopup` and signs out unauthorized accounts immediately.
-  2. **Backend Token Verification (`firebase-admin`):** Every `POST /api/extract` request requires an `Authorization: Bearer <ID_TOKEN>` header verified cryptographically by Firebase Admin SDK (plus optional `VELUM_OWNER_EMAIL` + `email_verified` check), preventing anyone from abusing the extractor as an open web proxy.
-  3. **Database Security Rules (`firestore.rules`):** Every read/write on `/reads/{readId}` and `/preferences/{userId}` requires verified authentication, strict UID ownership (`ownerId == request.auth.uid`), field allowlists, size bounds, and a default-deny catch-all rule.
+### 2. Three-Layer Private Access Control & Owner Invite Allowlist
+- **Why:** A client-side login screen alone is never enough — someone could still call `/api/extract` or query Firestore directly. Velum enforces privacy at every boundary while letting the owner invite or revoke people anytime from an in-app **Manage Access** panel:
+  1. **UI Gate & Live Revocation (`PrivateGate` + `AccessDrawer`):** Prompts for Google Sign-In via `signInWithPopup`. Only the owner sees the **Manage Access** drawer to add/remove Google emails in `/allowed_users/{emailKey}`. Invited users hold a live listener on their own allowlist doc — removing their email immediately signs them out.
+  2. **Backend Token Verification (`firebase-admin`):** Every `POST /api/extract` request requires an `Authorization: Bearer <ID_TOKEN>` header verified cryptographically by Firebase Admin SDK against either `VELUM_OWNER_EMAIL` or `/allowed_users/{emailKey}`, preventing unauthorized proxy use.
+  3. **Database Security Rules (`firestore.rules`):** Every read/write on `/reads/{readId}` (with UID-prefixed IDs `<uid>_<slug>`) and `/preferences/{userId}` requires an authorized verified member AND strict UID ownership (`ownerId == request.auth.uid`), so invited users get their own completely isolated libraries and can never view the owner's or each other's reads. Only the owner can list, invite, or revoke entries in `/allowed_users`.
 
 ### 3. Named Cloud Firestore Enterprise with Flat Collections
 - **Why:** Keeping two flat top-level collections — `/reads/{readId}` (filtered by `where("ownerId", "==", uid)`) and `/preferences/{userId}` — makes real-time cross-device sync (`onSnapshot`) fast and predictable while aligning cleanly with Firestore security rules. Your saved articles, exact scroll progress, highlights, margin notes, and theme settings stay in sync between phone and desktop without custom sync code.

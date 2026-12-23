@@ -17,12 +17,17 @@ import {
 import {
   deleteReadFromFirestore,
   initClientFirebase,
+  inviteAllowedUser,
   loadPreferencesFromFirestore,
+  revokeAllowedUser,
   savePreferencesToFirestore,
   signInWithGooglePopup,
   signOutUser,
+  subscribeToAllowedUsers,
   subscribeToOwnerReads,
+  subscribeToUserAccessStatus,
   upsertReadToFirestore,
+  type AllowedUserRecord,
 } from "@/lib/firebase";
 import { createReadingItemFromMarkdown } from "@/lib/markdown";
 import { DEFAULT_SETTINGS, FONTS, getThemeMeta } from "@/lib/themes";
@@ -50,6 +55,7 @@ export function VelumApp({ firebaseConfig, ownerEmail }: VelumAppProps) {
   const [authError, setAuthError] = useState<string | null>(null);
   const [showOpenInBrowser, setShowOpenInBrowser] = useState(false);
 
+  const [allowedUsers, setAllowedUsers] = useState<AllowedUserRecord[]>([]);
   const [items, setItems] = useState<ReadingItem[]>([]);
   const [activeItem, setActiveItem] = useState<ReadingItem | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -62,6 +68,12 @@ export function VelumApp({ firebaseConfig, ownerEmail }: VelumAppProps) {
   }>({});
 
   const prefSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const isAdmin = Boolean(
+    user &&
+      ownerEmail &&
+      user.email?.trim().toLowerCase() === ownerEmail.trim().toLowerCase()
+  );
 
   // Hydrate initial device/local visual settings + local IndexedDB only when running without Firebase
   useEffect(() => {
@@ -95,60 +107,39 @@ export function VelumApp({ firebaseConfig, ownerEmail }: VelumAppProps) {
     };
   }, [isCloudMode]);
 
-  // Firebase Auth listener + scoped Firestore subscriptions (ONLY after verified owner signs in)
+  // Firebase Auth listener + real-time allowlist & scoped Firestore subscriptions
   useEffect(() => {
     if (!fb) return;
 
     let unsubReads: (() => void) | null = null;
-    const unsubAuth = onAuthStateChanged(fb.auth, async (nextUser) => {
+    let unsubAllowedList: (() => void) | null = null;
+    let unsubSelfAccess: (() => void) | null = null;
+
+    const cleanupDataListeners = () => {
       unsubReads?.();
       unsubReads = null;
+      unsubAllowedList?.();
+      unsubAllowedList = null;
+    };
 
-      if (!nextUser) {
-        setUser(null);
-        setItems([]);
-        setActiveItem(null);
-        setAuthReady(true);
-        return;
-      }
-
-      if (
-        ownerEmail &&
-        nextUser.email?.toLowerCase() !== ownerEmail.toLowerCase()
-      ) {
-        setAuthError(
-          "This private reading sanctuary is locked to its owner's Google account."
-        );
-        await signOutUser(fb.auth);
-        setUser(null);
-        setItems([]);
-        setActiveItem(null);
-        setAuthReady(true);
-        return;
-      }
-
+    const startUserSync = (authedUser: User, asAdmin: boolean) => {
+      cleanupDataListeners();
       setAuthError(null);
       setShowOpenInBrowser(false);
-      setUser(nextUser);
+      setUser(authedUser);
       setAuthReady(true);
 
-      // Load synced preferences once
-      try {
-        const remotePrefs = await loadPreferencesFromFirestore(fb.db, nextUser.uid);
-        if (remotePrefs) {
-          setSettings((prev) => ({
-            ...prev,
-            ...remotePrefs,
-          }));
-        }
-      } catch {
-        // Structured error already logged by handleFirestoreError
-      }
+      loadPreferencesFromFirestore(fb.db, authedUser.uid)
+        .then((remotePrefs) => {
+          if (remotePrefs) {
+            setSettings((prev) => ({ ...prev, ...remotePrefs }));
+          }
+        })
+        .catch(() => {});
 
-      // Attach scoped realtime listener for the owner's reads
       unsubReads = subscribeToOwnerReads(
         fb.db,
-        nextUser.uid,
+        authedUser.uid,
         (syncedItems) => {
           setItems(syncedItems);
         },
@@ -158,10 +149,80 @@ export function VelumApp({ firebaseConfig, ownerEmail }: VelumAppProps) {
           );
         }
       );
+
+      if (asAdmin) {
+        unsubAllowedList = subscribeToAllowedUsers(fb.db, (list) => {
+          setAllowedUsers(list);
+        });
+      } else {
+        setAllowedUsers([]);
+      }
+    };
+
+    const unsubAuth = onAuthStateChanged(fb.auth, async (nextUser) => {
+      cleanupDataListeners();
+      unsubSelfAccess?.();
+      unsubSelfAccess = null;
+
+      if (!nextUser) {
+        setUser(null);
+        setItems([]);
+        setAllowedUsers([]);
+        setActiveItem(null);
+        setAuthReady(true);
+        return;
+      }
+
+      const normalizedEmail = nextUser.email?.trim().toLowerCase() || "";
+      const isOwnerAdmin =
+        !ownerEmail || normalizedEmail === ownerEmail.trim().toLowerCase();
+
+      if (isOwnerAdmin) {
+        startUserSync(nextUser, Boolean(ownerEmail));
+        return;
+      }
+
+      if (!normalizedEmail || !nextUser.emailVerified) {
+        setAuthError("A verified Google account is required.");
+        await signOutUser(fb.auth);
+        setUser(null);
+        setItems([]);
+        setActiveItem(null);
+        setAuthReady(true);
+        return;
+      }
+
+      // Live listener on the invited user's own allowlist doc for instant grant/revocation
+      let hadAccess = false;
+      unsubSelfAccess = subscribeToUserAccessStatus(
+        fb.db,
+        normalizedEmail,
+        async (allowed) => {
+          if (allowed) {
+            if (!hadAccess) {
+              hadAccess = true;
+              startUserSync(nextUser, false);
+            }
+          } else {
+            cleanupDataListeners();
+            setAuthError(
+              hadAccess
+                ? "Your access to this reading sanctuary was removed by the owner."
+                : "This private reading sanctuary is invite-only. Ask the owner to add your Google email."
+            );
+            setUser(null);
+            setItems([]);
+            setActiveItem(null);
+            setAuthReady(true);
+            await signOutUser(fb.auth);
+          }
+        }
+      );
     });
 
     return () => {
-      unsubReads?.();
+      cleanupDataListeners();
+      unsubSelfAccess?.();
       unsubAuth();
     };
   }, [fb, ownerEmail]);
@@ -240,6 +301,22 @@ export function VelumApp({ firebaseConfig, ownerEmail }: VelumAppProps) {
     setActiveItem(null);
   }, [fb]);
 
+  const handleInviteUser = useCallback(
+    async (email: string, label?: string) => {
+      if (!fb || !user || !isAdmin) return;
+      await inviteAllowedUser(fb.db, user.uid, email, label);
+    },
+    [fb, user, isAdmin]
+  );
+
+  const handleRevokeUser = useCallback(
+    async (email: string) => {
+      if (!fb || !user || !isAdmin) return;
+      await revokeAllowedUser(fb.db, email);
+    },
+    [fb, user, isAdmin]
+  );
+
   const persistItem = useCallback(
     async (item: ReadingItem) => {
       if (fb && user) {
@@ -294,11 +371,11 @@ export function VelumApp({ firebaseConfig, ownerEmail }: VelumAppProps) {
           (i) => i.sourceUrl && i.sourceUrl === data.item.sourceUrl
         );
         const now = Date.now();
+        const generatedId = `read-${now}-${Math.random().toString(36).slice(2, 8)}`;
+        const scopedId = user ? `${user.uid}_${generatedId}` : generatedId;
         const newItem: ReadingItem = {
           ...data.item,
-          id:
-            existing?.id ||
-            `read-${now}-${Math.random().toString(36).slice(2, 8)}`,
+          id: existing?.id || scopedId,
           scrollProgress: existing?.scrollProgress ?? 0,
           scrollY: existing?.scrollY ?? 0,
           highlights: existing?.highlights ?? [],
@@ -320,10 +397,15 @@ export function VelumApp({ firebaseConfig, ownerEmail }: VelumAppProps) {
 
   const handleSubmitMarkdown = useCallback(
     async (raw: string, title?: string, sourceUrl?: string) => {
-      const item = createReadingItemFromMarkdown(raw, title, sourceUrl);
+      const item = createReadingItemFromMarkdown(
+        raw,
+        title,
+        sourceUrl,
+        user?.uid
+      );
       await upsertAndOpenItem(item);
     },
-    [upsertAndOpenItem]
+    [user, upsertAndOpenItem]
   );
 
   const handleOpenItem = useCallback(
@@ -379,18 +461,28 @@ export function VelumApp({ firebaseConfig, ownerEmail }: VelumAppProps) {
   );
 
   const handleTrySampleArticle = useCallback(() => {
-    const existing = items.find((i) => i.id === "sample-article-quiet-attention");
+    const sampleId = user
+      ? `${user.uid}_sample-article-quiet-attention`
+      : "sample-article-quiet-attention";
+    const existing = items.find((i) => i.id === sampleId);
     upsertAndOpenItem(
-      existing ? { ...existing, lastOpenedAt: Date.now() } : createSampleArticle()
+      existing
+        ? { ...existing, lastOpenedAt: Date.now() }
+        : createSampleArticle(user?.uid)
     );
-  }, [items, upsertAndOpenItem]);
+  }, [items, user, upsertAndOpenItem]);
 
   const handleTrySampleXPost = useCallback(() => {
-    const existing = items.find((i) => i.id === "sample-xpost-calm-reading");
+    const sampleId = user
+      ? `${user.uid}_sample-xpost-calm-reading`
+      : "sample-xpost-calm-reading";
+    const existing = items.find((i) => i.id === sampleId);
     upsertAndOpenItem(
-      existing ? { ...existing, lastOpenedAt: Date.now() } : createSampleXPost()
+      existing
+        ? { ...existing, lastOpenedAt: Date.now() }
+        : createSampleXPost(user?.uid)
     );
-  }, [items, upsertAndOpenItem]);
+  }, [items, user, upsertAndOpenItem]);
 
   const themeMeta = getThemeMeta(settings.theme);
   const warmthOpacity =
@@ -444,6 +536,10 @@ export function VelumApp({ firebaseConfig, ownerEmail }: VelumAppProps) {
           items={items}
           settings={settings}
           userEmail={user?.email}
+          isAdmin={isAdmin}
+          allowedUsers={allowedUsers}
+          onInviteUser={isAdmin ? handleInviteUser : undefined}
+          onRevokeUser={isAdmin ? handleRevokeUser : undefined}
           onSignOut={isCloudMode ? handleSignOut : undefined}
           initialTab={homeTab}
           prefillTitle={pastePrefill.title}

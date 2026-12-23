@@ -25,6 +25,13 @@ import {
 import type { PublicFirebaseConfig } from "./firebase-config";
 import type { ReaderSettings, ReadingItem } from "@/types/reader";
 
+export interface AllowedUserRecord {
+  email: string;
+  label?: string;
+  invitedBy: string;
+  createdAt: number;
+}
+
 export enum OperationType {
   CREATE = "create",
   UPDATE = "update",
@@ -141,6 +148,15 @@ function stripUndefinedDeep<T>(value: T): T {
   return value;
 }
 
+function normalizeOptionalHttpUrl(raw?: string): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed.slice(0, 2048);
+  }
+  return undefined;
+}
+
 export function subscribeToOwnerReads(
   db: Firestore,
   uid: string,
@@ -184,9 +200,13 @@ export async function upsertReadToFirestore(
       ...item,
       ownerId: uid,
       title: item.title.slice(0, 500),
-      excerpt: item.excerpt ? item.excerpt.slice(0, 2000) : undefined,
-      html: item.html ? item.html.slice(0, 500000) : undefined,
-      rawMarkdown: item.rawMarkdown ? item.rawMarkdown.slice(0, 500000) : undefined,
+      sourceUrl: normalizeOptionalHttpUrl(item.sourceUrl),
+      coverImage: normalizeOptionalHttpUrl(item.coverImage),
+      excerpt: item.excerpt?.trim() ? item.excerpt.slice(0, 2000) : undefined,
+      html: item.html?.trim() ? item.html.slice(0, 500000) : undefined,
+      rawMarkdown: item.rawMarkdown?.trim()
+        ? item.rawMarkdown.slice(0, 500000)
+        : undefined,
     });
     await setDoc(doc(db, "reads", item.id), cleanPayload);
   } catch (err) {
@@ -241,5 +261,93 @@ export async function savePreferencesToFirestore(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+// --- Admin Invite & Real-Time Revocation Helpers ---
+
+export function subscribeToUserAccessStatus(
+  db: Firestore,
+  email: string,
+  onAllowedChange: (allowed: boolean) => void
+): Unsubscribe {
+  const normalized = email.trim().toLowerCase();
+  const ref = doc(db, "allowed_users", normalized);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      onAllowedChange(snap.exists());
+    },
+    () => {
+      onAllowedChange(false);
+    }
+  );
+}
+
+export function subscribeToAllowedUsers(
+  db: Firestore,
+  onList: (users: AllowedUserRecord[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, "allowed_users"),
+    (snapshot) => {
+      const list: AllowedUserRecord[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as AllowedUserRecord;
+        list.push({
+          email: data.email || docSnap.id,
+          label: data.label,
+          invitedBy: data.invitedBy,
+          createdAt: data.createdAt || 0,
+        });
+      });
+      list.sort((a, b) => b.createdAt - a.createdAt);
+      onList(list);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, "allowed_users");
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    }
+  );
+}
+
+export async function inviteAllowedUser(
+  db: Firestore,
+  adminUid: string,
+  rawEmail: string,
+  rawLabel?: string
+): Promise<void> {
+  const email = rawEmail.trim().toLowerCase();
+  const label = rawLabel?.trim().slice(0, 80);
+  const path = `allowed_users/${email}`;
+  try {
+    const payload: Record<string, unknown> = {
+      email,
+      invitedBy: adminUid,
+      createdAt: Date.now(),
+    };
+    if (label) {
+      payload.label = label;
+    }
+    await setDoc(doc(db, "allowed_users", email), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function revokeAllowedUser(
+  db: Firestore,
+  email: string
+): Promise<void> {
+  const normalized = email.trim().toLowerCase();
+  const path = `allowed_users/${normalized}`;
+  try {
+    await deleteDoc(doc(db, "allowed_users", normalized));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
